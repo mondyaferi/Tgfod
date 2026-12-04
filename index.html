@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>AI Chat & Clipboard</title>
+<title>Clipboard & Chat</title>
 
 <style>
     body {
@@ -17,14 +17,13 @@
         overflow: hidden;
     }
 
-    /* --- MAIN CONTENT AREA (Chat & Notes) --- */
     #board-container {
         flex: 1;
         display: flex;
         flex-direction: column;
         align-items: center;
         padding: 20px;
-        padding-bottom: 120px; /* Space for the input box */
+        padding-bottom: 120px;
         overflow-y: auto;
         width: 100%;
         box-sizing: border-box;
@@ -58,7 +57,7 @@
         border: 1px solid #4a4b57;
     }
 
-    /* --- NOTE CARD (For /ms) --- */
+    /* --- NOTE CARD (For Receive) --- */
     .note-card {
         background-color: #2b2d31;
         border: 1px solid #4a4b57;
@@ -94,7 +93,7 @@
         font-family: monospace;
         font-size: 16px;
         color: #19c37d;
-        word-break: break-all;
+        word-break: break-all; /* This ensures long strings break properly */
         border: 1px solid #333;
     }
 
@@ -124,39 +123,41 @@
         bottom: 20px;
         left: 50%;
         transform: translateX(-50%);
-        width: 90%;
+        width: 95%;
         max-width: 500px;
         z-index: 100;
     }
 
     #input-container {
         display: flex;
-        padding: 10px;
+        padding: 8px; /* Reduced padding to fit 3 items */
         background: #2b2d31;
         border-radius: 16px;
         align-items: center;
-        gap: 10px;
+        gap: 8px;
         box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
         border: 1px solid #4a4b57;
     }
 
     #input {
         flex: 1;
-        padding: 14px;
+        padding: 12px;
         border-radius: 8px;
         border: none;
         outline: none;
         background-color: #1e1e24;
         color: #fff;
-        font-size: 16px;
+        font-size: 15px;
+        min-width: 50px; /* Prevents input from crushing */
     }
 
     #input::placeholder {
         color: #8e8ea0;
     }
 
+    /* Send Button */
     #sendBtn {
-        padding: 14px 20px;
+        padding: 12px 16px;
         border: none;
         border-radius: 8px;
         background-color: #19c37d;
@@ -165,8 +166,20 @@
         font-weight: bold;
     }
 
-    #sendBtn:disabled {
+    /* NEW Receive Button */
+    #receiveBtn {
+        padding: 12px 16px;
+        border: none;
+        border-radius: 8px;
+        background-color: #0b93f6; /* Blue for receive */
+        color: white;
+        cursor: pointer;
+        font-weight: bold;
+    }
+
+    #sendBtn:disabled, #receiveBtn:disabled {
         background-color: #555;
+        cursor: not-allowed;
     }
 </style>
 </head>
@@ -174,12 +187,13 @@
 <body>
 
     <div id="board-container">
-        <div id="status-text">Type <b>/ms</b> to fetch from Telegram, or type a normal message to send.</div>
+        <div id="status-text">Type a message to send to Telegram, or click <b>Receive</b> to fetch the latest reply.</div>
     </div>
 
     <div id="input-wrapper">
         <div id="input-container">
-            <input id="input" type="text" placeholder="Message or /ms..." />
+            <input id="input" type="text" placeholder="Message..." />
+            <button id="receiveBtn" onclick="fetchFromTelegram()">📥 Receive</button>
             <button id="sendBtn" onclick="sendMessage()">Send</button>
         </div>
     </div>
@@ -188,11 +202,12 @@
 const boardContainer = document.getElementById('board-container');
 const input = document.getElementById('input');
 const sendBtn = document.getElementById('sendBtn');
+const receiveBtn = document.getElementById('receiveBtn');
 
 // Your n8n POST Webhook (Send normal messages)
 const SEND_API_URL = "https://smll.app.n8n.cloud/webhook/d4cdcc5e-2872-479f-91c6-c7d2a21d94ac";
 
-// Your n8n GET Webhook (Fetch via /ms)
+// Your n8n GET Webhook (Fetch)
 const FETCH_API_URL = "https://smll.app.n8n.cloud/webhook/de0c8c1e-c7d5-470d-95b0-b0a7578b345b"; 
 
 function clearBoard() {
@@ -202,7 +217,7 @@ function clearBoard() {
 function addChatMessage(text, sender) {
     const div = document.createElement('div');
     div.className = 'chat-message ' + (sender === 'user' ? 'chat-user' : 'chat-bot');
-    div.innerText = text;
+    div.innerText = text; // Using innerText safely displays all special characters
     boardContainer.appendChild(div);
     boardContainer.scrollTop = boardContainer.scrollHeight;
     return div;
@@ -215,11 +230,11 @@ function showNoteCard(text) {
 
     const label = document.createElement('div');
     label.className = 'note-label';
-    label.innerText = 'Fetched Content';
+    label.innerText = 'Fetched from Telegram';
 
     const content = document.createElement('div');
     content.className = 'note-content';
-    content.innerText = text;
+    content.innerText = text; // innerText handles special characters perfectly
 
     const copyBtn = document.createElement('button');
     copyBtn.className = 'copy-btn';
@@ -235,7 +250,7 @@ function showNoteCard(text) {
                 copyBtn.style.backgroundColor = '#19c37d';
             }, 2000);
         } catch (err) {
-            alert('Failed to copy. Please copy manually.');
+            alert('Failed to copy manually.');
         }
     };
 
@@ -245,53 +260,57 @@ function showNoteCard(text) {
     boardContainer.appendChild(card);
 }
 
+// --- 1. RECEIVE BUTTON LOGIC ---
+async function fetchFromTelegram() {
+    // Clear whatever is on the board and show loading
+    clearBoard();
+    const loadingDiv = document.createElement('div');
+    loadingDiv.id = 'status-text';
+    loadingDiv.innerText = '⏳ Waiting for you to reply on Telegram (40s)...';
+    boardContainer.appendChild(loadingDiv);
+
+    // Disable buttons to prevent spamming
+    input.disabled = true;
+    sendBtn.disabled = true;
+    receiveBtn.disabled = true;
+
+    try {
+        const response = await fetch(FETCH_API_URL, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ requestId: Date.now() }) 
+        });
+
+        const data = await response.json();
+        const replyText = data.text || "No message received or timeout.";
+
+        if (replyText.includes("No message") || replyText.includes("Error")) {
+            clearBoard();
+            boardContainer.innerHTML = `<div id="status-text" style="color: #e74c3c;">⚠️ ${replyText}</div>`;
+        } else {
+            // Show the card with the text
+            showNoteCard(replyText);
+        }
+        
+    } catch (error) {
+        clearBoard();
+        boardContainer.innerHTML = `<div id="status-text" style="color: #e74c3c;">❌ Network Error or Timeout.</div>`;
+    } finally {
+        // Re-enable buttons
+        input.disabled = false;
+        sendBtn.disabled = false;
+        receiveBtn.disabled = false;
+        input.focus();
+    }
+}
+
+// --- 2. SEND BUTTON LOGIC ---
 async function sendMessage() {
     const message = input.value.trim();
     if (!message) return;
     
     input.value = '';
 
-    // --- 1. THE /ms FETCH FLOW ---
-    if (message === "/ms") {
-        clearBoard();
-        const loadingDiv = document.createElement('div');
-        loadingDiv.id = 'status-text';
-        loadingDiv.innerText = '⏳ Waiting for you to reply on Telegram (40s)...';
-        boardContainer.appendChild(loadingDiv);
-
-        input.disabled = true;
-        sendBtn.disabled = true;
-
-        try {
-            const response = await fetch(FETCH_API_URL, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ requestId: Date.now() }) 
-            });
-
-            const data = await response.json();
-            const replyText = data.text || "No message received or timeout.";
-
-            if (replyText.includes("No message") || replyText.includes("Error")) {
-                clearBoard();
-                boardContainer.innerHTML = `<div id="status-text" style="color: #e74c3c;">⚠️ ${replyText}</div>`;
-            } else {
-                showNoteCard(replyText);
-            }
-            
-        } catch (error) {
-            clearBoard();
-            boardContainer.innerHTML = `<div id="status-text" style="color: #e74c3c;">❌ Network Error.</div>`;
-        } finally {
-            input.disabled = false;
-            sendBtn.disabled = false;
-            input.focus();
-        }
-        return; 
-    }
-
-    // --- 2. THE NORMAL SEND FLOW ---
-    // If they type anything else, show it on screen and send to your POST webhook
     if (boardContainer.querySelector('#status-text')) {
         clearBoard(); // Clear the initial hint text
     }
