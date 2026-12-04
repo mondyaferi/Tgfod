@@ -3,13 +3,13 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>Clipboard Fetcher</title>
+<title>AI Chat & Clipboard</title>
 
 <style>
     body {
         margin: 0;
         font-family: system-ui, -apple-system, sans-serif;
-        background-color: #1e1e24; /* Slightly darker modern background */
+        background-color: #1e1e24;
         color: #fff;
         display: flex;
         flex-direction: column;
@@ -17,19 +17,48 @@
         overflow: hidden;
     }
 
-    /* --- MAIN CONTENT AREA (The Board) --- */
+    /* --- MAIN CONTENT AREA (Chat & Notes) --- */
     #board-container {
         flex: 1;
         display: flex;
         flex-direction: column;
         align-items: center;
-        justify-content: center;
         padding: 20px;
         padding-bottom: 120px; /* Space for the input box */
         overflow-y: auto;
+        width: 100%;
+        box-sizing: border-box;
     }
 
-    /* The Card that holds the wallet address / text */
+    #status-text {
+        text-align: center;
+        color: #8e8ea0;
+        font-size: 14px;
+        margin-top: 50px;
+    }
+
+    /* --- CHAT MESSAGES --- */
+    .chat-message {
+        width: 90%;
+        max-width: 500px;
+        margin: 10px 0;
+        padding: 14px 18px;
+        border-radius: 12px;
+        line-height: 1.5;
+        word-wrap: break-word;
+        animation: fadeIn 0.2s ease;
+    }
+    .chat-user {
+        background-color: #0b93f6;
+        align-self: flex-end;
+    }
+    .chat-bot {
+        background-color: #2b2d31;
+        align-self: flex-start;
+        border: 1px solid #4a4b57;
+    }
+
+    /* --- NOTE CARD (For /ms) --- */
     .note-card {
         background-color: #2b2d31;
         border: 1px solid #4a4b57;
@@ -42,6 +71,7 @@
         flex-direction: column;
         gap: 15px;
         animation: fadeIn 0.3s ease;
+        margin-top: 20px;
     }
 
     @keyframes fadeIn {
@@ -103,7 +133,7 @@
         display: flex;
         padding: 10px;
         background: #2b2d31;
-        border-radius: 16px; /* More square-like as requested */
+        border-radius: 16px;
         align-items: center;
         gap: 10px;
         box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
@@ -138,28 +168,18 @@
     #sendBtn:disabled {
         background-color: #555;
     }
-
-    #status-text {
-        text-align: center;
-        color: #8e8ea0;
-        font-size: 14px;
-        margin-bottom: 20px;
-    }
 </style>
 </head>
 
 <body>
 
-    <!-- This is where the wallet address card will appear -->
     <div id="board-container">
-        <div id="status-text">Type <b>/ms</b> below to fetch your latest Telegram message.</div>
-        <!-- The note card will be injected here by JS -->
+        <div id="status-text">Type <b>/ms</b> to fetch from Telegram, or type a normal message to send.</div>
     </div>
 
-    <!-- The floating input box -->
     <div id="input-wrapper">
         <div id="input-container">
-            <input id="input" type="text" placeholder="Type /ms to fetch..." />
+            <input id="input" type="text" placeholder="Message or /ms..." />
             <button id="sendBtn" onclick="sendMessage()">Send</button>
         </div>
     </div>
@@ -169,15 +189,27 @@ const boardContainer = document.getElementById('board-container');
 const input = document.getElementById('input');
 const sendBtn = document.getElementById('sendBtn');
 
-// Your n8n GET Webhook (Fetch)
+// Your n8n POST Webhook (Send normal messages)
+const SEND_API_URL = "https://smll.app.n8n.cloud/webhook/d4cdcc5e-2872-479f-91c6-c7d2a21d94ac";
+
+// Your n8n GET Webhook (Fetch via /ms)
 const FETCH_API_URL = "https://smll.app.n8n.cloud/webhook/de0c8c1e-c7d5-470d-95b0-b0a7578b345b"; 
 
-// Function to create the visual note board
-function showNoteCard(text) {
-    // Clear previous content
+function clearBoard() {
     boardContainer.innerHTML = '';
+}
 
-    // Create card elements
+function addChatMessage(text, sender) {
+    const div = document.createElement('div');
+    div.className = 'chat-message ' + (sender === 'user' ? 'chat-user' : 'chat-bot');
+    div.innerText = text;
+    boardContainer.appendChild(div);
+    boardContainer.scrollTop = boardContainer.scrollHeight;
+    return div;
+}
+
+function showNoteCard(text) {
+    clearBoard();
     const card = document.createElement('div');
     card.className = 'note-card';
 
@@ -193,22 +225,20 @@ function showNoteCard(text) {
     copyBtn.className = 'copy-btn';
     copyBtn.innerHTML = '📋 Copy to Clipboard';
     
-    // Copy logic
     copyBtn.onclick = async () => {
         try {
             await navigator.clipboard.writeText(text);
             copyBtn.innerHTML = '✅ Copied!';
-            copyBtn.style.backgroundColor = '#0b93f6'; // Blue success color
+            copyBtn.style.backgroundColor = '#0b93f6';
             setTimeout(() => {
                 copyBtn.innerHTML = '📋 Copy to Clipboard';
-                copyBtn.style.backgroundColor = '#19c37d'; // Revert to green
+                copyBtn.style.backgroundColor = '#19c37d';
             }, 2000);
         } catch (err) {
             alert('Failed to copy. Please copy manually.');
         }
     };
 
-    // Assemble the card
     card.appendChild(label);
     card.appendChild(content);
     card.appendChild(copyBtn);
@@ -221,9 +251,14 @@ async function sendMessage() {
     
     input.value = '';
 
+    // --- 1. THE /ms FETCH FLOW ---
     if (message === "/ms") {
-        // Show loading state
-        boardContainer.innerHTML = '<div id="status-text">⏳ Waiting for you to reply on Telegram (40s)...</div>';
+        clearBoard();
+        const loadingDiv = document.createElement('div');
+        loadingDiv.id = 'status-text';
+        loadingDiv.innerText = '⏳ Waiting for you to reply on Telegram (40s)...';
+        boardContainer.appendChild(loadingDiv);
+
         input.disabled = true;
         sendBtn.disabled = true;
 
@@ -238,13 +273,14 @@ async function sendMessage() {
             const replyText = data.text || "No message received or timeout.";
 
             if (replyText.includes("No message") || replyText.includes("Error")) {
+                clearBoard();
                 boardContainer.innerHTML = `<div id="status-text" style="color: #e74c3c;">⚠️ ${replyText}</div>`;
             } else {
-                // Show the beautiful note card
                 showNoteCard(replyText);
             }
             
         } catch (error) {
+            clearBoard();
             boardContainer.innerHTML = `<div id="status-text" style="color: #e74c3c;">❌ Network Error.</div>`;
         } finally {
             input.disabled = false;
@@ -254,9 +290,27 @@ async function sendMessage() {
         return; 
     }
 
-    // Optional: If you want to keep the ability to send normal messages to Telegram
-    // You can add your POST webhook logic here, but for now it does nothing.
-    alert("Normal messaging is disabled in this view. Please use /ms.");
+    // --- 2. THE NORMAL SEND FLOW ---
+    // If they type anything else, show it on screen and send to your POST webhook
+    if (boardContainer.querySelector('#status-text')) {
+        clearBoard(); // Clear the initial hint text
+    }
+    
+    addChatMessage(message, 'user');
+    const loadingMessageDiv = addChatMessage('Sending to Telegram...', 'bot');
+
+    try {
+        await fetch(SEND_API_URL, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                chatInput: message
+            })
+        });
+        loadingMessageDiv.innerText = "✅ Sent to Telegram!";
+    } catch (error) {
+        loadingMessageDiv.innerText = "❌ Error sending.";
+    }
 }
 
 input.addEventListener("keypress", function(e) {
